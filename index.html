@@ -363,10 +363,12 @@ function modoBasico(doc, W) {
     // Atributos: solo los básicos
     for (const { name } of [...el.attributes]) {
       if (['href', 'src', 'alt', 'type', 'placeholder', 'value', 'name', 'for', 'aria-label'].includes(name)) continue;
-      if (name === 'id' && anclas.has(el.id)) continue;
       if (el.localName === 'svg' && ['viewBox', 'width', 'height', 'fill', 'xmlns'].includes(name)) continue;
       el.removeAttribute(name);
     }
+    // Maqueta: los enlaces no llevan a ningún sitio y los botones no envían nada
+    if (el.localName === 'a') el.setAttribute('href', '#');
+    if (el.localName === 'button') el.setAttribute('type', 'button');
     const cl = [...iconos, clase].filter(Boolean);
     if (cl.length) el.setAttribute('class', cl.join(' '));
   }
@@ -414,6 +416,21 @@ button, input, select, textarea {
   border: none;
   background: none;
 }
+
+a,
+button {
+  cursor: pointer;
+  transition: opacity 0.2s, transform 0.2s;
+}
+
+a:hover,
+button:hover {
+  opacity: 0.8;
+}
+
+button:active {
+  transform: scale(0.97);
+}
 `;
   let seccion = null;
   for (const r of reglas) {
@@ -458,6 +475,11 @@ function importantes(el, win) {
   if (c.textTransform !== p.textTransform) add('text-transform', c.textTransform);
   if (c.textDecorationLine.includes('underline') && !p.textDecorationLine.includes('underline')) add('text-decoration', 'underline');
   if (c.whiteSpace === 'nowrap' && p.whiteSpace !== 'nowrap') add('white-space', 'nowrap');
+  // Detalles que dan el "toque": interlineado, espaciado de letras y sombra de texto
+  const ratio = s => s.lineHeight === 'normal' ? 1.2 : parseFloat(s.lineHeight) / parseFloat(s.fontSize);
+  if (Math.abs(ratio(c) - ratio(p)) > 0.05) add('line-height', String(+ratio(c).toFixed(2)));
+  if (c.letterSpacing !== 'normal' && c.letterSpacing !== p.letterSpacing) add('letter-spacing', (+parseFloat(c.letterSpacing).toFixed(1)) + 'px');
+  if (c.textShadow !== 'none' && c.textShadow !== p.textShadow) add('text-shadow', bonito(c.textShadow));
 
   // Disposición
   const disp = c.display;
