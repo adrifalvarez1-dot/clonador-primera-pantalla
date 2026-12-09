@@ -53,6 +53,8 @@ const attr = (tag, name) => {
 
 // Abre la página en un Chrome de verdad para que su JavaScript monte el contenido
 async function renderizar(url, w, h) {
+  // En Vercel hay que decirle que use las librerías de Amazon Linux 2023 que trae incluidas (libnss3...)
+  if (!process.env.AWS_EXECUTION_ENV) process.env.AWS_EXECUTION_ENV = 'AWS_Lambda_nodejs20.x';
   const chromium = (await import('@sparticuz/chromium')).default;
   const puppeteer = (await import('puppeteer-core')).default;
   const browser = await puppeteer.launch({
