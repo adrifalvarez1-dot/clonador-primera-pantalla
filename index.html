@@ -440,6 +440,9 @@ function importantes(el, win) {
   const tag = el.localName, d = [];
   const add = (k, v) => { if (!d.some(([kk]) => kk === k)) d.push([k, v]); };
   if (c.display === 'none' || c.visibility === 'hidden') return null;
+  // Textos solo para lectores de pantalla (1×1 px, recortados): no se ven, fuera
+  const caja = el.getBoundingClientRect();
+  if (caja.width <= 2 && caja.height <= 2 && (c.overflow === 'hidden' || c.clip !== 'auto' || c.clipPath !== 'none') && el.textContent.trim()) return null;
 
   // Texto: solo si cambia respecto al padre (el resto se hereda)
   if (c.color !== p.color) add('color', bonito(c.color));
