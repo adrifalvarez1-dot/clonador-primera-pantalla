@@ -143,7 +143,8 @@ async function procesar(url, W, H, opts) {
     }
 
     // Vista previa = exactamente lo que se descarga
-    await new Promise(ok => { ifr.onload = ok; ifr.srcdoc = html.replace('<link rel="stylesheet" href="css/styles.css">', () => `<style>${css}</style>`); });
+    // (sin href en la vista previa: dentro del marco "#" cargaría esta misma página)
+    await new Promise(ok => { ifr.onload = ok; ifr.srcdoc = html.replace('<link rel="stylesheet" href="css/styles.css">', () => `<style>${css}</style>`).replace(/ href="#"/g, ''); });
 
     const carpeta = nombreCarpeta(data.base);
     resultados.push({ carpeta, html, css });
@@ -518,6 +519,9 @@ function importantes(el, win) {
   const r = el.getBoundingClientRect();
   const pr = el.parentElement.getBoundingClientRect();
   if (c.maxWidth !== 'none') add('max-width', px(c.maxWidth));
+  // Bloques más estrechos que su contenedor (columnas centradas, textos acotados...)
+  else if (!disp.startsWith('inline') && !p.display.includes('flex') && !p.display.includes('grid') && !['absolute', 'fixed'].includes(c.position)
+    && r.width < pr.width - parseFloat(p.paddingLeft) - parseFloat(p.paddingRight) - 8 && r.width > 40) add('max-width', Math.round(r.width) + 'px');
   if (['img', 'video', 'iframe', 'svg', 'input', 'select', 'textarea'].includes(tag)) {
     const lleno = Math.abs(r.width - (pr.width - parseFloat(p.paddingLeft) - parseFloat(p.paddingRight))) < 2;
     add('width', lleno ? '100%' : Math.round(r.width) + 'px');
