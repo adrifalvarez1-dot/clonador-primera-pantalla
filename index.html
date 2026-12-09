@@ -51,6 +51,12 @@
           <option value="390x844">Móvil 390×844</option>
         </select>
       </label>
+      <label>Código
+        <select id="modo">
+          <option value="basico">Básico (poco código)</option>
+          <option value="fiel">Fiel (CSS original)</option>
+        </select>
+      </label>
       <label><input type="checkbox" id="optCss" checked> Quitar CSS no usado</label>
       <label><input type="checkbox" id="optHidden"> Quitar elementos ocultos</label>
       <label><input type="checkbox" id="optCrop"> Cortar al alto exacto</label>
@@ -74,7 +80,7 @@ $('#go').onclick = async () => {
   const urls = $('#urls').value.split('\n').map(s => s.trim()).filter(Boolean);
   if (!urls.length) return;
   const [W, H] = $('#vp').value.split('x').map(Number);
-  const opts = { css: $('#optCss').checked, hidden: $('#optHidden').checked, crop: $('#optCrop').checked };
+  const opts = { modo: $('#modo').value, css: $('#optCss').checked, hidden: $('#optHidden').checked, crop: $('#optCrop').checked };
   $('#go').disabled = true;
   await Promise.all(urls.map(u => procesar(u, W, H, opts)));
   $('#go').disabled = false;
@@ -122,10 +128,19 @@ async function procesar(url, W, H, opts) {
 
     estado.textContent = 'Recortando…';
     recortar(doc, H, opts);
-    const info = construirCss(doc, opts);
-    let css = info.css;
-    if (opts.crop) css += `\n/* =====================================================\n   RECORTE AL ALTO DE PANTALLA\n   ===================================================== */\nhtml,\nbody {\n  max-height: ${H}px !important;\n  overflow: hidden !important;\n}\n`;
-    const html = construirHtml(doc, css, data.title, info);
+    let html, css;
+    if (opts.modo === 'basico') {
+      const b = modoBasico(doc, W);
+      css = b.texto;
+      html = construirHtml(doc, css, data.title, { cdn: b.links, clasesCdn: new Set(), cdnSinLeer: true });
+    } else {
+      const info = construirCss(doc, opts);
+      css = info.css;
+      html = construirHtml(doc, css, data.title, info);
+    }
+    if (opts.crop) {
+      css += `\n/* =====================================================\n   RECORTE AL ALTO DE PANTALLA\n   ===================================================== */\nhtml,\nbody {\n  max-height: ${H}px;\n  overflow: hidden;\n}\n`;
+    }
 
     // Vista previa = exactamente lo que se descarga
     await new Promise(ok => { ifr.onload = ok; ifr.srcdoc = html.replace('<link rel="stylesheet" href="css/styles.css">', () => `<style>${css}</style>`); });
@@ -280,6 +295,299 @@ function trocear(sel) {
     if (ch === ',' && !d) { out.push(cur); cur = ''; } else cur += ch;
   }
   return out.concat(cur).map(s => s.trim()).filter(Boolean);
+}
+
+// ---------- 2b. MODO BÁSICO: CSS mínimo sacado de lo que se ve ----------
+const ICONO = /^(bi|bi-[\w-]+|fa|fas|far|fab|fa-solid|fa-regular|fa-brands|fa-[\w-]+|material-icons[\w-]*|material-symbols[\w-]*)$/;
+const UTIL = /^(d|m|p|mt|mb|ms|me|ml|mr|mx|my|pt|pb|ps|pe|pl|pr|px|py|g|gx|gy|gap|fs|fw|fst|lh|text|bg|border|rounded|shadow|w|h|mw|mh|vw|vh|col|row|align|justify|flex|order|position|top|start|end|bottom|translate|overflow|opacity|z|lead|small|visually|sr|is|has|js|ng|v|x|sm|md|lg|xl|xxl)(-|$)/i;
+const NOMBRES = { header: 'cabecera', nav: 'menu', main: 'principal', section: 'seccion', article: 'articulo', aside: 'lateral', footer: 'pie', form: 'formulario', h1: 'titulo', h2: 'subtitulo', h3: 'titulo-3', h4: 'titulo-4', h5: 'titulo-5', h6: 'titulo-6', p: 'texto', a: 'enlace', button: 'boton', img: 'imagen', svg: 'icono', i: 'icono', ul: 'lista', ol: 'lista', li: 'item', input: 'campo', textarea: 'campo', select: 'campo', label: 'etiqueta', span: 'texto', strong: 'destacado', b: 'destacado', small: 'nota', figure: 'figura', video: 'video', div: 'caja' };
+const DISPLAY_DEF = { a: 'inline', span: 'inline', b: 'inline', strong: 'inline', i: 'inline', em: 'inline', small: 'inline', label: 'inline', abbr: 'inline', code: 'inline', sup: 'inline', sub: 'inline', u: 'inline', s: 'inline', svg: 'inline', button: 'inline-block', input: 'inline-block', select: 'inline-block', textarea: 'inline-block', img: 'block', li: 'list-item', table: 'table', tr: 'table-row', td: 'table-cell', th: 'table-cell', thead: 'table-header-group', tbody: 'table-row-group' };
+const MEDIA = new Set('img svg video picture iframe canvas input button select textarea hr br'.split(' '));
+
+function modoBasico(doc, W) {
+  const win = doc.defaultView;
+  const css = el => win.getComputedStyle(el);
+  const dentroSvg = el => !!el.parentElement?.closest('svg');
+  const esIcono = el => [...el.classList].some(c => ICONO.test(c));
+
+  // Librerías que merece la pena mantener: iconos y Google Fonts
+  const links = [...doc.querySelectorAll('link[data-cdn]')].map(l => ({ href: l.getAttribute('href') }))
+    .filter(l => /bootstrap-icons|font-?awesome|material|fonts\.googleapis/i.test(l.href));
+
+  // 1. Estilos importantes de cada elemento (antes de tocar el DOM)
+  const decl = new Map();
+  const todos = [...doc.body.querySelectorAll('*')].filter(e => !FUERA.has(e.localName) && !dentroSvg(e));
+  for (const el of todos) decl.set(el, importantes(el, win));
+  const base = estiloBody(doc, win);
+
+  // 2. Limpieza del HTML
+  for (const el of todos) if (decl.get(el) === null && el.isConnected) el.remove(); // ocultos
+  doc.querySelectorAll('picture').forEach(p => { const img = p.querySelector('img'); if (img) { img.setAttribute('src', img.currentSrc || img.src); p.replaceWith(img); } });
+  doc.querySelectorAll('img').forEach(img => { if (img.currentSrc) img.setAttribute('src', img.currentSrc); });
+  for (const el of [...doc.body.querySelectorAll('*')].reverse()) {
+    if (!el.isConnected || dentroSvg(el)) continue;
+    const tag = el.localName;
+    if (FUERA.has(tag)) { el.remove(); continue; }
+    const d = decl.get(el) || [];
+    const texto = [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
+    if (!d.length && !esIcono(el) && !MEDIA.has(tag) && !el.textContent.trim() && !el.querySelector('img,svg,video,iframe,input,button,select,textarea,i[class]')) { el.remove(); continue; }
+    if (d.length || esIcono(el) || !['div', 'span'].includes(tag)) continue;
+    // div/span sin estilos propios: se quita la envoltura si no cambia nada
+    const pd = css(el.parentElement).display;
+    const kids = [...el.children];
+    const bloques = kids.every(k => !css(k).display.startsWith('inline'));
+    if (tag === 'span' || (!texto && (kids.length === 1 || (bloques && !pd.includes('flex') && !pd.includes('grid'))))) el.replaceWith(...el.childNodes);
+  }
+
+  // 3. Clases legibles y reglas (las iguales se comparten)
+  const anclas = new Set([...doc.querySelectorAll('a[href^="#"]')].map(a => a.getAttribute('href').slice(1)));
+  const porFirma = new Map(), cuentas = new Map(), reglas = [], familias = new Set([base.familia]);
+  for (const el of doc.body.querySelectorAll('*')) {
+    if (dentroSvg(el)) continue;
+    const d = decl.get(el) || [];
+    const iconos = [...el.classList].filter(c => ICONO.test(c));
+    let clase = '';
+    if (d.length) {
+      const firma = d.map(([k, v]) => k + ':' + v).join(';');
+      clase = porFirma.get(firma);
+      if (!clase) {
+        const leible = [...el.classList].find(c => /^[a-z][a-z-]{2,24}$/i.test(c) && !UTIL.test(c) && !ICONO.test(c));
+        const raiz = (leible || NOMBRES[el.localName] || el.localName).toLowerCase();
+        const n = (cuentas.get(raiz) || 0) + 1; cuentas.set(raiz, n);
+        clase = n === 1 ? raiz : `${raiz}-${n}`;
+        porFirma.set(firma, clase);
+        reglas.push({ clase, d, seccion: seccionDe(el, doc), el });
+        d.forEach(([k, v]) => k === 'font-family' && familias.add(v));
+      }
+    }
+    // Atributos: solo los básicos
+    for (const { name } of [...el.attributes]) {
+      if (['href', 'src', 'alt', 'type', 'placeholder', 'value', 'name', 'for', 'aria-label'].includes(name)) continue;
+      if (name === 'id' && anclas.has(el.id)) continue;
+      if (el.localName === 'svg' && ['viewBox', 'width', 'height', 'fill', 'xmlns'].includes(name)) continue;
+      el.removeAttribute(name);
+    }
+    const cl = [...iconos, clase].filter(Boolean);
+    if (cl.length) el.setAttribute('class', cl.join(' '));
+  }
+  // El nombre de la sección se calcula ya con las clases nuevas
+  reglas.forEach(r => r.seccion = r.seccion());
+
+  // 4. CSS
+  const B = t => `/* =====================================================\n   ${t}\n   ===================================================== */\n`;
+  let out = '';
+  const fuentes = fuentesUsadas(doc, win, familias);
+  if (fuentes.length) out += B('FUENTES') + '\n' + fuentes.join('\n\n') + '\n\n';
+  out += B('BASE') + `
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+${base.decl.map(([k, v]) => `  ${k}: ${v};`).join('\n')}
+}
+
+h1, h2, h3, h4, h5, h6 {
+  font-size: inherit;
+  font-weight: inherit;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+ul, ol {
+  list-style: none;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+}
+
+button, input, select, textarea {
+  font: inherit;
+  color: inherit;
+  border: none;
+  background: none;
+}
+`;
+  let seccion = null;
+  for (const r of reglas) {
+    if (r.seccion !== seccion) { seccion = r.seccion; out += '\n' + B(seccion); }
+    out += `\n.${r.clase} {\n${r.d.map(([k, v]) => `  ${k}: ${v};`).join('\n')}\n}\n`;
+  }
+  // Responsive mínimo: lo que va en fila se puede partir, las rejillas pasan a una columna
+  if (W >= 900) {
+    const filas = reglas.filter(r => r.d.some(([k, v]) => k === 'display' && v.includes('flex')) && !r.d.some(([k]) => k === 'flex-direction') && r.el.children.length >= 3).map(r => '.' + r.clase);
+    const rejillas = reglas.filter(r => r.d.some(([k]) => k === 'grid-template-columns')).map(r => '.' + r.clase);
+    if (filas.length || rejillas.length) {
+      out += '\n' + B('MÓVIL (por debajo de 768px)') + '\n@media (max-width: 768px) {\n';
+      if (filas.length) out += `  ${filas.join(',\n  ')} {\n    flex-wrap: wrap;\n  }\n`;
+      if (rejillas.length) out += `${filas.length ? '\n' : ''}  ${rejillas.join(',\n  ')} {\n    grid-template-columns: 1fr;\n  }\n`;
+      out += '}\n';
+    }
+  }
+  return { texto: out, links };
+}
+
+// Propiedades que de verdad cambian cómo se ve un elemento
+function importantes(el, win) {
+  const c = win.getComputedStyle(el), p = win.getComputedStyle(el.parentElement);
+  const tag = el.localName, d = [];
+  const add = (k, v) => { if (!d.some(([kk]) => kk === k)) d.push([k, v]); };
+  if (c.display === 'none' || c.visibility === 'hidden') return null;
+
+  // Texto: solo si cambia respecto al padre (el resto se hereda)
+  if (c.color !== p.color) add('color', bonito(c.color));
+  if (c.fontFamily !== p.fontFamily) add('font-family', familia(c.fontFamily));
+  if (c.fontSize !== p.fontSize) add('font-size', px(c.fontSize));
+  // (i/em ya son cursiva y b/strong ya son negrita por defecto)
+  const pesoDef = ['b', 'strong', 'th'].includes(tag) ? '700' : peso(p.fontWeight);
+  if (peso(c.fontWeight) !== pesoDef && !(pesoDef === '700' && +peso(c.fontWeight) >= 600)) add('font-weight', peso(c.fontWeight));
+  const estiloDef = ['i', 'em', 'cite', 'var'].includes(tag) ? 'italic' : p.fontStyle;
+  if (c.fontStyle !== estiloDef && !esIconoEl(el)) add('font-style', c.fontStyle);
+  const al = v => ({ start: 'left', end: 'right' }[v] || v);
+  if (al(c.textAlign) !== al(p.textAlign)) add('text-align', al(c.textAlign));
+  if (c.textTransform !== p.textTransform) add('text-transform', c.textTransform);
+  if (c.textDecorationLine.includes('underline') && !p.textDecorationLine.includes('underline')) add('text-decoration', 'underline');
+  if (c.whiteSpace === 'nowrap' && p.whiteSpace !== 'nowrap') add('white-space', 'nowrap');
+
+  // Disposición
+  const disp = c.display;
+  if (disp !== (DISPLAY_DEF[tag] || 'block') && ['flex', 'inline-flex', 'grid', 'inline-grid', 'block', 'inline-block', 'inline'].includes(disp)) add('display', disp);
+  if (disp.includes('flex')) {
+    if (c.flexDirection.startsWith('column')) add('flex-direction', c.flexDirection);
+    if (c.flexWrap === 'wrap') add('flex-wrap', 'wrap');
+    if (!['normal', 'flex-start', 'start', 'left'].includes(c.justifyContent)) add('justify-content', c.justifyContent);
+    if (!['normal', 'stretch'].includes(c.alignItems)) add('align-items', c.alignItems);
+  }
+  if (disp.includes('grid')) {
+    const cols = c.gridTemplateColumns.split(' ').filter(Boolean);
+    if (cols.length > 1) add('grid-template-columns', cols.every(x => x === cols[0]) ? `repeat(${cols.length}, 1fr)` : cols.map(px).join(' '));
+  }
+  if ((disp.includes('flex') || disp.includes('grid')) && (parseFloat(c.rowGap) || 0) + (parseFloat(c.columnGap) || 0) > 0) {
+    const rg = c.rowGap === 'normal' ? '0' : px(c.rowGap), cg = c.columnGap === 'normal' ? '0' : px(c.columnGap);
+    add('gap', rg === cg ? rg : `${rg} ${cg}`);
+  }
+  if (p.display.includes('flex') && parseFloat(c.flexGrow) > 0) add('flex', '1');
+
+  // Posición
+  if (['sticky', 'fixed', 'absolute'].includes(c.position)) {
+    add('position', c.position);
+    // El navegador da los 4 valores calculados: nos quedamos con el lado al que está pegado
+    for (const [a, b] of [['top', 'bottom'], ['left', 'right']]) {
+      const va = parseFloat(c[a]), vb = parseFloat(c[b]);
+      if (c[a] === 'auto' && c[b] === 'auto') continue;
+      if (isNaN(vb) || (Math.abs(va) < 1 && Math.abs(vb) < 1)) { if (!isNaN(va)) add(a, px(c[a])); if (!isNaN(vb)) add(b, px(c[b])); }
+      else if (isNaN(va) || Math.abs(vb) < Math.abs(va)) add(b, px(c[b]));
+      else add(a, px(c[a]));
+    }
+    if (c.zIndex !== 'auto') add('z-index', c.zIndex);
+  } else if (c.position === 'relative' && [...el.children].some(h => ['absolute'].includes(win.getComputedStyle(h).position))) add('position', 'relative');
+
+  // Tamaño
+  const r = el.getBoundingClientRect();
+  const pr = el.parentElement.getBoundingClientRect();
+  if (c.maxWidth !== 'none') add('max-width', px(c.maxWidth));
+  if (['img', 'video', 'iframe', 'svg', 'input', 'select', 'textarea'].includes(tag)) {
+    const lleno = Math.abs(r.width - (pr.width - parseFloat(p.paddingLeft) - parseFloat(p.paddingRight))) < 2;
+    add('width', lleno ? '100%' : Math.round(r.width) + 'px');
+    if (tag !== 'img' || c.objectFit !== 'fill') add('height', Math.round(r.height) + 'px');
+    if (c.objectFit !== 'fill') add('object-fit', c.objectFit);
+  } else if (!disp.startsWith('inline') && !p.display.includes('flex') && !p.display.includes('grid')) {
+    // Si la caja es más alta que lo que tiene dentro, tenía una altura puesta a mano
+    const rg = el.ownerDocument.createRange(); rg.selectNodeContents(el);
+    const dentro = el.childNodes.length ? rg.getBoundingClientRect().height : 0;
+    const libre = r.height - parseFloat(c.paddingTop) - parseFloat(c.paddingBottom) - parseFloat(c.borderTopWidth) - parseFloat(c.borderBottomWidth) - dentro;
+    if (libre > 8 && r.height >= 30) add('min-height', Math.round(r.height) + 'px');
+  }
+
+  // Espacios
+  const ml = c.marginLeft, mr = c.marginRight;
+  const centrado = ml === mr && parseFloat(ml) > 0 && !p.display.includes('flex') && !p.display.includes('grid') && !disp.startsWith('inline');
+  const m = centrado ? lados(px(c.marginTop), 'auto', px(c.marginBottom), 'auto') : cuatro(c, 'margin');
+  if (m !== '0') add('margin', m);
+  const pd = cuatro(c, 'padding');
+  if (pd !== '0') add('padding', pd);
+
+  // Fondo, borde, sombra
+  if (!transparente(c.backgroundColor)) add('background-color', bonito(c.backgroundColor));
+  if (c.backgroundImage !== 'none') {
+    add('background-image', c.backgroundImage);
+    if (c.backgroundSize !== 'auto') add('background-size', c.backgroundSize);
+    if (c.backgroundPosition !== '0% 0%') add('background-position', c.backgroundPosition);
+    if (c.backgroundRepeat !== 'repeat') add('background-repeat', c.backgroundRepeat);
+  }
+  const borde = s => parseFloat(c[`border${s}Width`]) > 0 && c[`border${s}Style`] !== 'none' ? `${px(c[`border${s}Width`])} ${c[`border${s}Style`]} ${bonito(c[`border${s}Color`])}` : '';
+  const bs = ['Top', 'Right', 'Bottom', 'Left'].map(borde);
+  if (bs.every(b => b && b === bs[0])) add('border', bs[0]);
+  else ['top', 'right', 'bottom', 'left'].forEach((s, i) => bs[i] && add('border-' + s, bs[i]));
+  const rad = parseFloat(c.borderTopLeftRadius) || 0;
+  if (rad > 0) add('border-radius', rad >= Math.min(r.width, r.height) / 2 - 1 ? (Math.abs(r.width - r.height) < 2 ? '50%' : '999px') : Math.round(rad) + 'px');
+  if (c.boxShadow !== 'none') add('box-shadow', bonito(c.boxShadow));
+  if (+c.opacity < 1) add('opacity', (+c.opacity).toFixed(2).replace(/0+$/, ''));
+  if (c.overflowX === 'hidden' || c.overflowY === 'hidden') add('overflow', 'hidden');
+  if (c.overflowX === 'auto' || c.overflowX === 'scroll') add('overflow-x', 'auto');
+  if (tag === 'li' && c.listStyleType !== 'none') add('list-style', c.listStyleType);
+  return d;
+}
+
+const esIconoEl = el => [...el.classList].some(c => ICONO.test(c));
+
+function estiloBody(doc, win) {
+  const c = win.getComputedStyle(doc.body), h = win.getComputedStyle(doc.documentElement);
+  const fondo = !transparente(c.backgroundColor) ? c.backgroundColor : h.backgroundColor;
+  const fam = familia(c.fontFamily);
+  const decl = [['font-family', fam], ['font-size', px(c.fontSize)], ['color', bonito(c.color)]];
+  if (c.lineHeight !== 'normal') decl.push(['line-height', String(+(parseFloat(c.lineHeight) / parseFloat(c.fontSize)).toFixed(2))]);
+  if (!transparente(fondo)) decl.push(['background-color', bonito(fondo)]);
+  return { decl, familia: fam };
+}
+
+// @font-face propios de la web, solo de las fuentes usadas y solo el alfabeto latino
+function fuentesUsadas(doc, win, familias) {
+  const nombres = new Set([...familias].flatMap(f => f.split(',').map(limpiaFam)));
+  const out = [], vistos = new Set();
+  const mirar = reglas => {
+    for (const r of reglas) {
+      if (r instanceof win.CSSFontFaceRule) {
+        const fam = limpiaFam(r.style.getPropertyValue('font-family'));
+        const rango = r.style.getPropertyValue('unicode-range');
+        if (!nombres.has(fam) || (rango && !/U\+0+-0*FF\b|U\+0-FF\b/i.test(rango))) continue;
+        const clave = fam + r.style.getPropertyValue('font-weight') + r.style.getPropertyValue('font-style');
+        if (vistos.has(clave)) continue;
+        vistos.add(clave);
+        out.push(bloque('@font-face', cuerpo(r.cssText).filter(x => !/^unicode-range/.test(x)), ''));
+      } else if (r.cssRules) mirar(r.cssRules);
+    }
+  };
+  for (const sh of doc.styleSheets) { if (sh.ownerNode?.hasAttribute?.('data-cdn')) continue; try { mirar(sh.cssRules); } catch {} }
+  return out;
+}
+
+function seccionDe(el, doc) {
+  let a = el;
+  while (a.parentElement && a.parentElement !== doc.body) a = a.parentElement;
+  return () => {
+    const nombre = a.getAttribute?.('class')?.split(' ').find(c => !ICONO.test(c));
+    return (a.localName || 'body').toUpperCase() + (nombre ? ' · ' + nombre : '');
+  };
+}
+
+const px = v => /^-?[\d.]+px$/.test(v) ? (Math.round(parseFloat(v)) === 0 ? '0' : Math.round(parseFloat(v)) + 'px') : v;
+const peso = w => ({ normal: '400', bold: '700' }[w] || String(w));
+const transparente = v => v === 'transparent' || /rgba\(.*,\s*0\)$/.test(v);
+const lados = (t, r, b, l) => t === r && r === b && b === l ? t : t === b && r === l ? `${t} ${r}` : r === l ? `${t} ${r} ${b}` : `${t} ${r} ${b} ${l}`;
+const cuatro = (c, p) => lados(px(c[p + 'Top']), px(c[p + 'Right']), px(c[p + 'Bottom']), px(c[p + 'Left']));
+function familia(ff) {
+  const partes = ff.split(',').map(s => s.trim().replace(/^["']|["']$/g, ''));
+  const generica = partes.find(p => /^(serif|sans-serif|monospace|cursive|system-ui)$/.test(p));
+  const elegidas = [...new Set([...partes.filter(p => p !== generica).slice(0, 2), generica || 'sans-serif'])];
+  return elegidas.map(p => /\s/.test(p) && !/^(sans-serif|system-ui)$/.test(p) ? `"${p}"` : p).join(', ');
 }
 
 // ---------- 3. HTML: limpio, indentado y comentado por secciones ----------
