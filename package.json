@@ -1,0 +1,9 @@
+{
+  "name": "clonador-primera-pantalla",
+  "private": true,
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@sparticuz/chromium": "^131.0.0",
+    "puppeteer-core": "^23.10.0"
+  }
+}
