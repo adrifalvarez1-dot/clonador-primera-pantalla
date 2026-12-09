@@ -11,6 +11,8 @@ async function get(url) {
   return { text: await r.text(), finalUrl: r.url };
 }
 
+const CDN = /^https:\/\/(cdn\.jsdelivr\.net|cdnjs\.cloudflare\.com|unpkg\.com|fonts\.googleapis\.com|use\.fontawesome\.com|stackpath\.bootstrapcdn\.com|maxcdn\.bootstrapcdn\.com|use\.typekit\.net)\//i;
+
 const abs = (u, base) => {
   u = (u || '').trim();
   if (!u || /^(data:|#|javascript:|mailto:|tel:|about:)/i.test(u)) return u;
@@ -72,6 +74,8 @@ async function clonar(url) {
   const hojas = await Promise.all(links.map(async tag => {
     const href = abs(attr(tag, 'href'), base);
     const media = attr(tag, 'media');
+    // Librerías de CDN (Bootstrap, iconos, Google Fonts...): se quedan como <link>, igual que en una maqueta hecha a mano
+    if (CDN.test(href)) return { tag, out: `<link rel="stylesheet" href="${href}"${media ? ` media="${media}"` : ''} crossorigin="anonymous" data-cdn>` };
     try {
       const { text, finalUrl } = await get(href);
       let css = await expandImports(fixCssUrls(text, finalUrl), finalUrl);
