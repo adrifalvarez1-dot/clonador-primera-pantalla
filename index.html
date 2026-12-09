@@ -57,6 +57,7 @@
           <option value="fiel">Fiel (CSS original)</option>
         </select>
       </label>
+      <label><input type="checkbox" id="optJs"> Web con JavaScript (más lento)</label>
       <label><input type="checkbox" id="optCss" checked> Quitar CSS no usado</label>
       <label><input type="checkbox" id="optHidden"> Quitar elementos ocultos</label>
       <label><input type="checkbox" id="optCrop"> Cortar al alto exacto</label>
@@ -80,7 +81,7 @@ $('#go').onclick = async () => {
   const urls = $('#urls').value.split('\n').map(s => s.trim()).filter(Boolean);
   if (!urls.length) return;
   const [W, H] = $('#vp').value.split('x').map(Number);
-  const opts = { modo: $('#modo').value, css: $('#optCss').checked, hidden: $('#optHidden').checked, crop: $('#optCrop').checked };
+  const opts = { js: $('#optJs').checked, modo: $('#modo').value, css: $('#optCss').checked, hidden: $('#optHidden').checked, crop: $('#optCrop').checked };
   $('#go').disabled = true;
   await Promise.all(urls.map(u => procesar(u, W, H, opts)));
   $('#go').disabled = false;
@@ -106,8 +107,9 @@ async function procesar(url, W, H, opts) {
   const estado = card.querySelector('.estado');
 
   try {
-    const r = await fetch('/api/clonar?url=' + encodeURIComponent(url));
-    const data = await r.json();
+    if (opts.js) estado.textContent = 'Abriendo en Chrome (puede tardar ~10 s)…';
+    const r = await fetch('/api/clonar?url=' + encodeURIComponent(url) + (opts.js ? `&js=1&w=${W}&h=${H}` : ''));
+    const data = await r.json().catch(() => ({ error: `el servidor respondió ${r.status}` }));
     if (data.error) throw new Error(data.error);
     card.querySelector('.t').textContent = data.title;
     card.querySelector('.u').textContent = data.base;
