@@ -443,7 +443,7 @@ button:active {
   // Responsive mínimo: lo que va en fila se puede partir, las rejillas pasan a una columna
   if (W >= 900) {
     const filas = reglas.filter(r => r.d.some(([k, v]) => k === 'display' && v.includes('flex')) && !r.d.some(([k]) => k === 'flex-direction') && r.el.children.length >= 3).map(r => '.' + r.clase);
-    const rejillas = reglas.filter(r => r.d.some(([k]) => k === 'grid-template-columns')).map(r => '.' + r.clase);
+    const rejillas = reglas.filter(r => r.d.some(([k]) => k === 'grid-template-columns') && !r.d.some(([k]) => k === 'grid-template-areas')).map(r => '.' + r.clase);
     if (filas.length || rejillas.length) {
       out += '\n' + B('MÓVIL (por debajo de 768px)') + '\n@media (max-width: 768px) {\n';
       if (filas.length) out += `  ${filas.join(',\n  ')} {\n    flex-wrap: wrap;\n  }\n`;
@@ -495,7 +495,20 @@ function importantes(el, win) {
   }
   if (disp.includes('grid')) {
     const cols = c.gridTemplateColumns.split(' ').filter(Boolean);
-    if (cols.length > 1) add('grid-template-columns', cols.every(x => x === cols[0]) ? `repeat(${cols.length}, 1fr)` : cols.map(px).join(' '));
+    // La pista más grande pasa a 1fr para que se adapte a cualquier pantalla
+    const pistas = l => { const n = l.map(parseFloat), max = Math.max(...n); return l.map((v, i) => n[i] === max && max > 200 ? '1fr' : px(v)).join(' '); };
+    if (cols.length > 1) add('grid-template-columns', cols.every(x => x === cols[0]) ? `repeat(${cols.length}, 1fr)` : pistas(cols));
+    const filas = c.gridTemplateRows.split(' ').filter(Boolean);
+    if (filas.length > 1) add('grid-template-rows', pistas(filas));
+    if (c.gridTemplateAreas !== 'none') add('grid-template-areas', c.gridTemplateAreas);
+  }
+  // Hijos de una rejilla: en qué zona van
+  if (p.display.includes('grid')) {
+    if (p.gridTemplateAreas !== 'none' && c.gridRowStart !== 'auto' && !/^(\d|span|-)/.test(c.gridRowStart)) add('grid-area', c.gridRowStart);
+    else {
+      if (c.gridColumnStart !== 'auto' || c.gridColumnEnd !== 'auto') add('grid-column', `${c.gridColumnStart} / ${c.gridColumnEnd}`);
+      if (c.gridRowStart !== 'auto' || c.gridRowEnd !== 'auto') add('grid-row', `${c.gridRowStart} / ${c.gridRowEnd}`);
+    }
   }
   if ((disp.includes('flex') || disp.includes('grid')) && (parseFloat(c.rowGap) || 0) + (parseFloat(c.columnGap) || 0) > 0) {
     const rg = c.rowGap === 'normal' ? '0' : px(c.rowGap), cg = c.columnGap === 'normal' ? '0' : px(c.columnGap);
@@ -520,6 +533,8 @@ function importantes(el, win) {
   // Tamaño
   const r = el.getBoundingClientRect();
   const pr = el.parentElement.getBoundingClientRect();
+  // Apps que ocupan justo la pantalla (Spotify, paneles...)
+  if (Math.abs(r.height - win.innerHeight) < 2 && (disp.includes('grid') || disp.includes('flex'))) add('height', '100vh');
   if (c.maxWidth !== 'none') add('max-width', px(c.maxWidth));
   // Bloques más estrechos que su contenedor (columnas centradas, textos acotados...)
   else if (!disp.startsWith('inline') && !p.display.includes('flex') && !p.display.includes('grid') && !['absolute', 'fixed'].includes(c.position)
@@ -548,7 +563,7 @@ function importantes(el, win) {
   // Fondo, borde, sombra
   if (!transparente(c.backgroundColor)) add('background-color', bonito(c.backgroundColor));
   if (c.backgroundImage !== 'none') {
-    add('background-image', c.backgroundImage);
+    add('background-image', bonito(c.backgroundImage));
     if (c.backgroundSize !== 'auto') add('background-size', c.backgroundSize);
     if (c.backgroundPosition !== '0% 0%') add('background-position', c.backgroundPosition);
     if (c.backgroundRepeat !== 'repeat') add('background-repeat', c.backgroundRepeat);
