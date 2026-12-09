@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clonador · primera pantalla</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#262a33; --text:#e7e9ee; --muted:#8a91a0; --acc:#6ee7b7; --err:#f87171; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width:1100px; margin:0 auto; padding:40px 20px 80px; }
+  h1 { font-size:26px; margin:0 0 4px; letter-spacing:-.02em; }
+  .sub { color:var(--muted); margin:0 0 24px; }
+  .box { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:18px; }
+  textarea { width:100%; min-height:110px; resize:vertical; background:#0b0d11; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:12px; font:14px/1.5 ui-monospace, Consolas, monospace; }
+  textarea:focus { outline:2px solid var(--acc); outline-offset:-1px; }
+  .row { display:flex; flex-wrap:wrap; gap:14px 20px; align-items:center; margin-top:14px; }
+  label { color:var(--muted); font-size:14px; display:flex; gap:6px; align-items:center; cursor:pointer; }
+  select { background:#0b0d11; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 8px; }
+  button, .btn { background:var(--acc); color:#05261a; border:0; border-radius:8px; padding:9px 16px; font-weight:600; cursor:pointer; font-size:14px; text-decoration:none; display:inline-block; }
+  button.sec, .btn.sec { background:transparent; color:var(--text); border:1px solid var(--line); }
+  button:disabled { opacity:.5; cursor:default; }
+  .spacer { flex:1; }
+  #lista { display:grid; gap:18px; margin-top:24px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+  .head { display:flex; gap:10px; align-items:center; padding:12px 14px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  .head .t { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100%; }
+  .head .u { color:var(--muted); font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; min-width:120px; }
+  .estado { font-size:13px; color:var(--muted); }
+  .estado.err { color:var(--err); }
+  .marco { position:relative; overflow:hidden; background:#fff; }
+  .marco iframe { position:absolute; top:0; left:0; border:0; transform-origin:0 0; background:#fff; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Clonador de primera pantalla</h1>
+  <p class="sub">Pega una o varias URLs (una por línea). Saca solo el HTML + CSS de lo que se ve al cargar, sin JavaScript.</p>
+
+  <div class="box">
+    <textarea id="urls" placeholder="https://ejemplo.com&#10;https://otra-web.es/servicios"></textarea>
+    <div class="row">
+      <label>Pantalla
+        <select id="vp">
+          <option value="1440x900">Escritorio 1440×900</option>
+          <option value="1280x720">Portátil 1280×720</option>
+          <option value="1920x1080">Full HD 1920×1080</option>
+          <option value="390x844">Móvil 390×844</option>
+        </select>
+      </label>
+      <label><input type="checkbox" id="optCss" checked> Quitar CSS no usado</label>
+      <label><input type="checkbox" id="optHidden"> Quitar elementos ocultos</label>
+      <label><input type="checkbox" id="optCrop"> Cortar al alto exacto</label>
+      <span class="spacer"></span>
+      <button class="sec" id="todas" disabled>Descargar todas</button>
+      <button id="go">Clonar</button>
+    </div>
+  </div>
+
+  <div id="lista"></div>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const resultados = [];
+
+// Fuerza visibles los elementos que solo aparecían con JS (AOS, WOW, etc.)
+const CSS_SIN_JS = `[data-aos],.wow,.reveal,.fade-in,[data-animate],[data-scroll]{opacity:1!important;visibility:visible!important;transform:none!important}`;
+
+$('#go').onclick = async () => {
+  const urls = $('#urls').value.split('\n').map(s => s.trim()).filter(Boolean);
+  if (!urls.length) return;
+  const [W, H] = $('#vp').value.split('x').map(Number);
+  const opts = { css: $('#optCss').checked, hidden: $('#optHidden').checked, crop: $('#optCrop').checked };
+  $('#go').disabled = true;
+  await Promise.all(urls.map(u => procesar(u, W, H, opts)));
+  $('#go').disabled = false;
+  $('#todas').disabled = !resultados.length;
+};
+
+$('#todas').onclick = async () => {
+  for (const r of resultados) { descargar(r.nombre, r.html); await new Promise(ok => setTimeout(ok, 400)); }
+};
+
+async function procesar(url, W, H, opts) {
+  const card = document.createElement('div');
+  card.className = 'card';
+  card.innerHTML = `<div class="head"><span class="t">${esc(url)}</span><span class="u"></span><span class="estado">Descargando…</span></div><div class="marco"></div>`;
+  $('#lista').prepend(card);
+  const estado = card.querySelector('.estado');
+
+  try {
+    const r = await fetch('/api/clonar?url=' + encodeURIComponent(url));
+    const data = await r.json();
+    if (data.error) throw new Error(data.error);
+    card.querySelector('.t').textContent = data.title;
+    card.querySelector('.u').textContent = data.base;
+    estado.textContent = 'Renderizando…';
+
+    // Render a tamaño real en un iframe sin scripts
+    const marco = card.querySelector('.marco');
+    const ifr = document.createElement('iframe');
+    ifr.setAttribute('sandbox', 'allow-same-origin');
+    ifr.width = W; ifr.height = H;
+    const ajustar = () => { const s = Math.min(1, marco.clientWidth / W); ifr.style.transform = `scale(${s})`; marco.style.height = H * s + 'px'; };
+    marco.appendChild(ifr); ajustar(); addEventListener('resize', ajustar);
+
+    await new Promise(ok => { ifr.onload = ok; ifr.srcdoc = data.html.replace(/<\/head>/i, `<style data-clon>${CSS_SIN_JS}</style></head>`); });
+    const doc = ifr.contentDocument;
+    try { await Promise.race([doc.fonts.ready, espera(4000)]); } catch {}
+    await esperarImagenes(doc, H, 5000);
+
+    estado.textContent = 'Recortando…';
+    recortar(doc, H, opts);
+    if (opts.css) limpiarCss(doc);
+    if (opts.crop) doc.head.insertAdjacentHTML('beforeend', `<style data-clon>html,body{max-height:${H}px!important;overflow:hidden!important}</style>`);
+
+    const html = '<!DOCTYPE html>\n' + doc.documentElement.outerHTML;
+    const nombre = nombreArchivo(data.base);
+    resultados.push({ nombre, html });
+
+    estado.textContent = (new Blob([html]).size / 1024).toFixed(0) + ' KB';
+    const head = card.querySelector('.head');
+    const ver = document.createElement('a'); ver.className = 'btn sec'; ver.textContent = 'Abrir'; ver.target = '_blank';
+    ver.href = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+    const dl = document.createElement('button'); dl.textContent = 'Descargar .html';
+    dl.onclick = () => descargar(nombre, html);
+    head.append(ver, dl);
+  } catch (e) {
+    estado.textContent = 'Error: ' + e.message; estado.classList.add('err');
+    card.querySelector('.marco').remove();
+  }
+}
+
+// Quita todo lo que queda por debajo de la primera pantalla
+function recortar(doc, H, opts) {
+  const win = doc.defaultView;
+  win.scrollTo(0, 0);
+  const els = [...doc.body.querySelectorAll('*')].reverse(); // hijos antes que padres
+  for (const el of els) {
+    if (!el.isConnected) continue;
+    const cs = win.getComputedStyle(el);
+    if (opts.hidden && (cs.display === 'none' || cs.visibility === 'hidden')) { el.remove(); continue; }
+    if (cs.position === 'fixed') continue;
+    const r = el.getBoundingClientRect();
+    if (r.top >= H && (r.width || r.height)) el.remove();
+  }
+  // Limpieza de restos
+  doc.querySelectorAll('link[rel~="stylesheet"], template').forEach(n => n.remove());
+}
+
+// Deja solo las reglas CSS que tocan a algo del HTML recortado
+function limpiarCss(doc) {
+  const win = doc.defaultView;
+  const familias = new Set(), animaciones = new Set();
+  for (const el of [doc.documentElement, ...doc.querySelectorAll('*')]) {
+    for (const ps of [null, '::before', '::after']) {
+      const cs = win.getComputedStyle(el, ps);
+      cs.fontFamily.split(',').forEach(f => familias.add(f.trim().replace(/^["']|["']$/g, '').toLowerCase()));
+      cs.animationName.split(',').forEach(a => animaciones.add(a.trim()));
+    }
+  }
+  const coincide = sel => {
+    return trocear(sel).some(s => {
+      let t = s.replace(/::?[a-z-]+(\((?:[^()]|\([^()]*\))*\))?/gi, '').replace(/[>+~]\s*$/, '').trim();
+      if (!t || /[>+~]$/.test(t)) return true;
+      try { return !!doc.querySelector(t); } catch { return true; }
+    });
+  };
+  const filtrar = reglas => {
+    let out = '';
+    for (const r of reglas) {
+      if (r instanceof win.CSSStyleRule) { if (coincide(r.selectorText)) out += r.cssText + '\n'; }
+      else if (r instanceof win.CSSFontFaceRule) {
+        const f = r.style.getPropertyValue('font-family').trim().replace(/^["']|["']$/g, '').toLowerCase();
+        if (familias.has(f)) out += r.cssText + '\n';
+      }
+      else if (r instanceof win.CSSKeyframesRule) { if (animaciones.has(r.name)) out += r.cssText + '\n'; }
+      else if (r.cssRules && r.cssText.includes('{')) {
+        const dentro = filtrar(r.cssRules);
+        if (dentro.trim()) out += r.cssText.slice(0, r.cssText.indexOf('{')).trim() + ' {\n' + dentro + '}\n';
+      }
+      else out += r.cssText + '\n';
+    }
+    return out;
+  };
+  let css = '';
+  for (const sh of doc.styleSheets) { try { css += filtrar(sh.cssRules); } catch {} }
+  doc.querySelectorAll('style').forEach(s => s.remove());
+  const st = doc.createElement('style'); st.textContent = '\n' + css; doc.head.appendChild(st);
+}
+
+// Divide "a, b:is(c, d)" por comas de primer nivel
+function trocear(sel) {
+  const out = []; let d = 0, cur = '';
+  for (const ch of sel) {
+    if (ch === '(') d++; if (ch === ')') d--;
+    if (ch === ',' && !d) { out.push(cur); cur = ''; } else cur += ch;
+  }
+  return out.concat(cur).map(s => s.trim()).filter(Boolean);
+}
+
+function esperarImagenes(doc, H, ms) {
+  const imgs = [...doc.images].filter(i => !i.complete && i.getBoundingClientRect().top < H);
+  return Promise.race([Promise.all(imgs.map(i => new Promise(ok => { i.onload = i.onerror = ok; }))), espera(ms)]);
+}
+const espera = ms => new Promise(ok => setTimeout(ok, ms));
+const esc = s => s.replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
+function nombreArchivo(u) {
+  const x = new URL(u);
+  const p = (x.hostname + x.pathname).replace(/^www\./, '').replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '');
+  return (p || 'pagina') + '.html';
+}
+function descargar(nombre, html) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+  a.download = nombre; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+</script>
+</body>
+</html>
