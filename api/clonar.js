@@ -51,9 +51,39 @@ const attr = (tag, name) => {
   return m ? (m[2] ?? m[3] ?? m[4]) : null;
 };
 
-async function clonar(url) {
+// Abre la página en un Chrome de verdad para que su JavaScript monte el contenido
+async function renderizar(url, w, h) {
+  const chromium = (await import('@sparticuz/chromium')).default;
+  const puppeteer = (await import('puppeteer-core')).default;
+  const browser = await puppeteer.launch({
+    args: chromium.args,
+    defaultViewport: { width: w, height: h },
+    executablePath: await chromium.executablePath(),
+    headless: chromium.headless ?? true,
+  });
+  try {
+    const page = await browser.newPage();
+    await page.setUserAgent(UA);
+    await page.setExtraHTTPHeaders({ 'Accept-Language': 'es-ES,es;q=0.9,en;q=0.8' });
+    try { await page.goto(url, { waitUntil: 'networkidle2', timeout: 25000 }); }
+    catch { /* si tarda demasiado, nos quedamos con lo que haya cargado */ }
+    await new Promise(r => setTimeout(r, 1500));
+    // Fuera banners de cookies y avisos fijos que tapan la página
+    await page.evaluate(() => {
+      document.querySelectorAll('[id*="onetrust" i],[id*="cookie" i],[class*="cookie" i],[id*="consent" i],[class*="consent" i],[id*="didomi" i],[class*="cmp" i]').forEach(el => {
+        const pos = getComputedStyle(el).position;
+        if (pos === 'fixed' || pos === 'sticky' || el.id.toLowerCase().includes('onetrust')) el.remove();
+      });
+    });
+    return { text: await page.content(), finalUrl: page.url() };
+  } finally {
+    await browser.close();
+  }
+}
+
+async function clonar(url, opts = {}) {
   if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
-  let { text: html, finalUrl: base } = await get(url);
+  let { text: html, finalUrl: base } = opts.js ? await renderizar(url, opts.w || 1440, opts.h || 900) : await get(url);
 
   const baseTag = html.match(/<base\s[^>]*href\s*=\s*["']([^"']+)["']/i);
   if (baseTag) base = abs(baseTag[1], base);
@@ -116,9 +146,10 @@ async function clonar(url) {
 
 module.exports = async (req, res) => {
   try {
-    const url = new URL(req.url, 'http://x').searchParams.get('url') || '';
+    const q = new URL(req.url, 'http://x').searchParams;
+    const url = q.get('url') || '';
     if (!url) throw new Error('Falta la URL');
-    const data = await clonar(url);
+    const data = await clonar(url, { js: q.get('js') === '1', w: +q.get('w') || 1440, h: +q.get('h') || 900 });
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.end(JSON.stringify(data));
   } catch (e) {
